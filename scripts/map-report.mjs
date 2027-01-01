@@ -272,7 +272,7 @@ function buildEnvelope(node) {
 // =====================================================================
 // MQTT 发布
 // =====================================================================
-const client = mqtt.connect("mqtts://mqtt.meshtastic.org:8883", {
+const client = mqtt.connect("mqtts://mqtt.mess.host:8883", {
     username: "meshdev",
     password: "large4cats",
     connectTimeout: 15000,
