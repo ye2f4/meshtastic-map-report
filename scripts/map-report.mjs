@@ -172,7 +172,7 @@ const NODES = [
         region: 4,                  // 4 = CN
         regionTopic: "CN",
         modemPreset: 0,             // 0 = LONG_FAST
-        positionPrecision: 15,
+        positionPrecision: 13,
         channelId: "LongFast",
     },
     {
@@ -188,7 +188,7 @@ const NODES = [
         region: 4,                  // 4 = CN
         regionTopic: "CN",
         modemPreset: 0,             // 0 = LONG_FAST
-        positionPrecision: 15,
+        positionPrecision: 13,
         channelId: "LongFast",
     },
 ];
@@ -272,7 +272,7 @@ function buildEnvelope(node) {
 // =====================================================================
 // MQTT 发布
 // =====================================================================
-const client = mqtt.connect("mqtts://mqtt.mess.host:8883", {
+const client = mqtt.connect("mqtts://mqtt.meshtastic.org:8883", {
     username: "meshdev",
     password: "large4cats",
     connectTimeout: 15000,
