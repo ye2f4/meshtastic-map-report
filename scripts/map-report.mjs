@@ -61,14 +61,6 @@ const REGION_TOPIC_BY_REGION = {
 // =====================================================================
 const DEFAULT_KEY = Buffer.from("d4f1bb3a20290759f0bcffabcf4e6901", "hex");
 
-function encryptData(key, packetId, from, dataBytes) {
-    const nonce = Buffer.alloc(16);
-    nonce.writeUInt32LE(packetId >>> 0, 0);
-    nonce.writeUInt32LE(from >>> 0, 4);
-    const cipher = crypto.createCipheriv("aes-128-ctr", key, nonce);
-    return Buffer.concat([cipher.update(dataBytes), cipher.final()]);
-}
-
 // =====================================================================
 // 节点列表（30 个，保持你之前的配置）
 // =====================================================================
@@ -131,43 +123,66 @@ function validateNode(node) {
 }
 
 // =====================================================================
-// 构造 Liam Cottle 地图要求的加密 POSITION_APP 包
+// 报文构造
+//
+// Liam 地图采集器（src/mqtt.js）的硬约束：
+//   1) 只认已知 portnum：3 POSITION / 4 NODEINFO / 73 MAP_REPORT / 67 TELEMETRY ...
+//   2) POSITION 分支用的是 prisma.node.updateMany()，节点行不存在时什么都不写
+//      —— 所以必须先有一条能 upsert 出节点行的包（NODEINFO 或 MAP_REPORT）
+//   3) 服务端启动参数带 --drop-packets-not-ok-to-mqtt，Data.bitfield 必须带 OK_TO_MQTT(bit0)
+//   4) 默认频道密钥 1PG7OiApB1nwvP+rz05pAQ==；nonce = id 在 offset 0、from 在 offset 8
+//   5) 主题订阅是 msh/#，收不到 = 上面任何一条不满足，且失败全是静默的
 // =====================================================================
-function buildEnvelope(node) {
+const PORTNUM = {
+    POSITION_APP: 3,
+    MAP_REPORT_APP: 73,
+};
+const OK_TO_MQTT_BITFIELD = 1;
+
+/**
+ * Meshtastic 的 AES-CTR nonce 布局（16 字节）：
+ *   [0..3]   packet id, little endian
+ *   [4..7]   0（id 是 uint32，高 32 位为 0）
+ *   [8..11]  from node num, little endian
+ *   [12..15] block counter = 0
+ * from 写到 offset 4 是最常见的错：采集端解出来是乱码，Data.decode 抛错，
+ * catch 之后整条报文被静默丢弃，日志里什么都看不到。
+ */
+function encryptData(key, packetId, from, dataBytes) {
+    const nonce = Buffer.alloc(16);
+    nonce.writeUInt32LE(packetId >>> 0, 0);
+    nonce.writeUInt32LE(from >>> 0, 8);
+    const cipher = crypto.createCipheriv("aes-128-ctr", key, nonce);
+    return Buffer.concat([cipher.update(dataBytes), cipher.final()]);
+}
+
+/** 按采集端同样算法解回来，仅用于自检 */
+function decryptData(key, packetId, from, encrypted) {
+    const nonce = Buffer.alloc(16);
+    nonce.writeUInt32LE(packetId >>> 0, 0);
+    nonce.writeUInt32LE(from >>> 0, 8);
+    const decipher = crypto.createDecipheriv("aes-128-ctr", key, nonce);
+    return Buffer.concat([decipher.update(encrypted), decipher.final()]);
+}
+
+/** 把任意 Data 载荷封成 ServiceEnvelope（默认密钥加密，等价固件 encryption_enabled=true） */
+function buildSealedEnvelope(node, portnum, payloadBytes) {
     validateNode(node);
 
     const nodeHex = String(node.nodeId).replace(/^!/, "");
     const nodeIdInt = parseInt(nodeHex, 16);
     if (Number.isNaN(nodeIdInt)) throw new Error(`Invalid nodeId: ${node.nodeId}`);
 
-    const lat = Number(node.lat);
-    const lon = Number(node.lon);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-        throw new Error(`Invalid lat/lon for node ${nodeHex}`);
-    }
-
-    // 1. Position 消息
-    const position = create(Mesh.PositionSchema, {
-        latitudeI: Math.round(lat * 1e7),
-        longitudeI: Math.round(lon * 1e7),
-        altitude: node.alt,
-        precisionBits: node.positionPrecision,
-    });
-    const positionBytes = toBinary(Mesh.PositionSchema, position);
-
-    // 2. Data：portnum=3 (POSITION_APP)，bitfield=1 设置 OK_TO_MQTT
     const data = create(Mesh.DataSchema, {
-        portnum: 3,
-        payload: positionBytes,
-        bitfield: 1, // Bit 0 = OK_TO_MQTT，Liam 地图对 v2.5+ 固件必须
+        portnum,
+        payload: payloadBytes,
+        bitfield: OK_TO_MQTT_BITFIELD,
     });
     const dataBytes = toBinary(Mesh.DataSchema, data);
 
-    // 3. 用默认密钥 AQ== 加密（Liam 地图只会尝试用默认密钥解密）
     const packetId = crypto.randomInt(1, 0xFFFFFFFF);
     const encrypted = encryptData(DEFAULT_KEY, packetId, nodeIdInt, dataBytes);
 
-    // 4. MeshPacket：encrypted 也是 oneof，必须写 payloadVariant
     const meshPacket = create(Mesh.MeshPacketSchema, {
         from: nodeIdInt,
         to: 0xFFFFFFFF,
@@ -176,13 +191,9 @@ function buildEnvelope(node) {
         hopLimit: 3,
         hopStart: 3,
         wantAck: false,
-        payloadVariant: {
-            case: "encrypted",
-            value: encrypted,
-        },
+        payloadVariant: { case: "encrypted", value: encrypted },
     });
 
-    // 5. ServiceEnvelope
     const envelope = create(Mqtt.ServiceEnvelopeSchema, {
         packet: meshPacket,
         channelId: node.channelId,
@@ -191,18 +202,91 @@ function buildEnvelope(node) {
 
     const envelopeBytes = toBinary(Mqtt.ServiceEnvelopeSchema, envelope);
 
-    // 6. 编码自检
+    // 自检：按采集端的方式解回来，portnum / bitfield / 载荷都必须对得上
     const check = fromBinary(Mqtt.ServiceEnvelopeSchema, envelopeBytes);
     const variant = check.packet && check.packet.payloadVariant;
     if (!variant || variant.case !== "encrypted" || variant.value.length === 0) {
         throw new Error(`Envelope self-check failed for !${nodeHex}: encrypted payload missing`);
     }
+    const roundTrip = fromBinary(
+        Mesh.DataSchema,
+        decryptData(DEFAULT_KEY, check.packet.id, check.packet.from, variant.value)
+    );
+    if (roundTrip.portnum !== portnum ||
+        roundTrip.payload.length === 0 ||
+        roundTrip.bitfield !== OK_TO_MQTT_BITFIELD) {
+        throw new Error(`Envelope self-check failed for !${nodeHex}: cannot decrypt own packet`);
+    }
 
-    // 7. Liam 地图主题：msh/{region}/2/e/{channel}/!{nodeid}
-    const topic = `msh/${node.regionTopic}/2/e/${node.channelId}/!${nodeHex}`;
-
-    return { nodeHex, topic, envelopeBytes, node };
+    return { nodeHex, envelopeBytes };
 }
+
+function requireLatLon(node) {
+    const lat = Number(node.lat);
+    const lon = Number(node.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+        throw new Error(`Invalid lat/lon for node ${node.nodeId}`);
+    }
+    return { lat, lon };
+}
+
+/** MAP_REPORT_APP：一条包同时 upsert 出节点行并写入名称/型号/位置，不依赖先有 NODEINFO */
+function buildMapReportEnvelope(node) {
+    const { lat, lon } = requireLatLon(node);
+
+    const mapReport = create(Mqtt.MapReportSchema, {
+        longName: node.longName,
+        shortName: node.shortName,
+        role: node.role,
+        hwModel: node.hwModel,
+        firmwareVersion: node.firmwareVersion,
+        region: node.region,
+        modemPreset: node.modemPreset,
+        hasDefaultChannel: true,
+        hasOptedReportLocation: true,
+        latitudeI: Math.round(lat * 1e7),
+        longitudeI: Math.round(lon * 1e7),
+        altitude: node.alt,
+        positionPrecision: node.positionPrecision,
+        numOnlineLocalNodes: 1,
+    });
+
+    const { nodeHex, envelopeBytes } = buildSealedEnvelope(
+        node, PORTNUM.MAP_REPORT_APP, toBinary(Mqtt.MapReportSchema, mapReport)
+    );
+
+    return {
+        nodeHex,
+        topic: `msh/${node.regionTopic}/2/map/`,
+        envelopeBytes,
+        node,
+    };
+}
+
+/** POSITION_APP：地图 FAQ 里说的 "sent a valid position to MQTT"，走固件真实主题 */
+function buildPositionEnvelope(node) {
+    const { lat, lon } = requireLatLon(node);
+
+    const position = create(Mesh.PositionSchema, {
+        latitudeI: Math.round(lat * 1e7),
+        longitudeI: Math.round(lon * 1e7),
+        altitude: node.alt,
+        precisionBits: node.positionPrecision,
+        time: Math.floor(Date.now() / 1000),
+    });
+
+    const { nodeHex, envelopeBytes } = buildSealedEnvelope(
+        node, PORTNUM.POSITION_APP, toBinary(Mesh.PositionSchema, position)
+    );
+
+    return {
+        nodeHex,
+        topic: `msh/${node.regionTopic}/2/e/${node.channelId}/!${nodeHex}`,
+        envelopeBytes,
+        node,
+    };
+}
+
 
 // =====================================================================
 // 连接 Liam Cottle 地图的专用 MQTT 服务器
@@ -220,27 +304,44 @@ function publishOne(topic, payload) {
     });
 }
 
-client.on("connect", async () => {
-    console.log(`Connected. Publishing ${NODES.length} node(s) to Liam Cottle map...`);
-    let ok = 0, fail = 0;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function publishAll(build, label) {
+    let ok = 0, fail = 0;
     for (const node of NODES) {
         try {
-            const { nodeHex, topic, envelopeBytes } = buildEnvelope(node);
+            const { nodeHex, topic, envelopeBytes } = build(node);
             await publishOne(topic, Buffer.from(envelopeBytes));
-            console.log(
-                `  [OK] !${nodeHex} (${node.shortName}/${node.longName}) -> ${topic}`
-            );
+            console.log(`  [OK/${label}] !${nodeHex} -> ${topic}`);
             ok++;
         } catch (e) {
-            console.error(`  [FAIL] ${JSON.stringify(node)}: ${e.message}`);
+            console.error(`  [FAIL/${label}] !${node.nodeId}: ${e.message}`);
             fail++;
         }
     }
+    return { ok, fail };
+}
 
+client.on("connect", async () => {
+    console.log(`Connected. Publishing ${NODES.length} node(s) to Liam Cottle map...`);
+
+    // 一、MAP_REPORT：负责 upsert 出节点行（采集端 POSITION 分支只 updateMany，不会建行）
+    const mr = await publishAll(buildMapReportEnvelope, "map-report");
+
+    // 采集端 handler 是 async 且不阻塞下一条报文，等节点行落库后再发位置
+    await sleep(3000);
+
+    // 二、POSITION：地图判定"有有效位置"的主路径
+    const pos = await publishAll(buildPositionEnvelope, "position");
+
+    const ok = mr.ok + pos.ok;
+    const fail = mr.fail + pos.fail;
     console.log(`Done. Success: ${ok}, Failed: ${fail}`);
-    client.end();
-    process.exit(fail === 0 ? 0 : 1);
+
+    // 等 DISCONNECT 真正发完再退出，避免 QoS0 尾巴被 process.exit 截掉
+    const code = fail === 0 ? 0 : 1;
+    client.end(false, {}, () => process.exit(code));
+    setTimeout(() => process.exit(code), 5000).unref();
 });
 
 client.on("error", (err) => {
