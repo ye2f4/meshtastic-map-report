@@ -176,7 +176,7 @@ const NODES = [
         channelId: "LongFast",
     },
     {
-        nodeId: "55667788",
+        nodeId: "55667798",
         lat: 39.9042,
         lon: 116.4074,
         alt: 50,
@@ -273,6 +273,8 @@ function buildEnvelope(node) {
 // MQTT 发布
 // =====================================================================
 const client = mqtt.connect("mqtts://mqtt.meshtastic.org:8883", {
+    username: "meshdev",
+    password: "large4cats",
     connectTimeout: 15000,
     reconnectPeriod: 0,
 });
