@@ -1,0 +1,29 @@
+name: Publish Meshtastic MapReport (CN)
+
+on:
+  workflow_dispatch:  # 手动触发，可靠
+  schedule:
+    - cron: "0 */6 * * *"  # 每 6 小时尝试一次（不保证准时，见下方说明）
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Publish MapReport
+        env:
+          NODE_ID_HEX: ${{ secrets.MESHTASTIC_NODE_ID }}
+          LATITUDE: ${{ secrets.MESHTASTIC_LAT }}
+          LONGITUDE: ${{ secrets.MESHTASTIC_LON }}
+          ALTITUDE: ${{ secrets.MESHTASTIC_ALT }}
+          LONG_NAME: ${{ secrets.MESHTASTIC_LONG_NAME }}
+          SHORT_NAME: ${{ secrets.MESHTASTIC_SHORT_NAME }}
+        run: node scripts/map-report.mjs
