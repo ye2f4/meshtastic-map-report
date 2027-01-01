@@ -159,38 +159,45 @@ const REGION_TOPIC_BY_REGION = {
 //   region, regionTopic, modemPreset, positionPrecision, channelId
 // =====================================================================
 const NODES = [
-    {
-        nodeId: "55667788",
-        lat: 34.3416,
-        lon: 108.9398,
-        alt: 400,
-        longName: "Xi'an Node",
-        shortName: "XAN",
-        role: 2,                    // 2 = ROUTER
-        hwModel: 0,                // 37 = HELTEC_V3
-        firmwareVersion: "2.8.0",
-        region: 4,                  // 4 = CN
-        regionTopic: "CN",
-        modemPreset: 0,             // 0 = LONG_FAST
-        positionPrecision: 13,
-        channelId: "LongFast",
-    },
-    {
-        nodeId: "55667798",
-        lat: 39.9042,
-        lon: 116.4074,
-        alt: 50,
-        longName: "Beijing Node",
-        shortName: "BJN",
-        role: 2,                    // 2 = ROUTER
-        hwModel: 37,                // 37 = HELTEC_V3
-        firmwareVersion: "2.8.0",
-        region: 4,                  // 4 = CN
-        regionTopic: "CN",
-        modemPreset: 0,             // 0 = LONG_FAST
-        positionPrecision: 13,
-        channelId: "LongFast",
-    },
+  // 1号：基线
+  { nodeId: "a0000001", lat: 39.9042, lon: 116.4074, alt: 50,  longName: "pian-01 Beijing",      shortName: "P01", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "LongFast" },
+  // 2-4：只改 role
+  { nodeId: "a0000002", lat: 31.2304, lon: 121.4737, alt: 50,  longName: "pian-02 Shanghai",     shortName: "P02", role: 2,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "LongFast" },
+  { nodeId: "a0000003", lat: 23.1291, lon: 113.2644, alt: 50,  longName: "pian-03 Guangzhou",    shortName: "P03", role: 5,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "LongFast" },
+  { nodeId: "a0000004", lat: 22.5431, lon: 114.0579, alt: 50,  longName: "pian-04 Shenzhen",     shortName: "P04", role: 12, hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "LongFast" },
+  // 5-7：只改 hwModel
+  { nodeId: "a0000005", lat: 30.5728, lon: 104.0668, alt: 50,  longName: "pian-05 Chengdu",      shortName: "P05", role: 0,  hwModel: 0,  firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "LongFast" },
+  { nodeId: "a0000006", lat: 30.2741, lon: 120.1551, alt: 50,  longName: "pian-06 Hangzhou",     shortName: "P06", role: 0,  hwModel: 4,  firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "LongFast" },
+  { nodeId: "a0000007", lat: 30.5928, lon: 114.3055, alt: 50,  longName: "pian-07 Wuhan",        shortName: "P07", role: 0,  hwModel: 43, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "LongFast" },
+  // 8-9：只改 firmwareVersion
+  { nodeId: "a0000008", lat: 34.3416, lon: 108.9398, alt: 50,  longName: "pian-08 Xi'an",        shortName: "P08", role: 0,  hwModel: 37, firmwareVersion: "2.7.15",     region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "LongFast" },
+  { nodeId: "a0000009", lat: 32.0603, lon: 118.7969, alt: 50,  longName: "pian-09 Nanjing",      shortName: "P09", role: 0,  hwModel: 37, firmwareVersion: "pian-fw-09", region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "LongFast" },
+  // 10-11：只改 modemPreset
+  { nodeId: "a000000a", lat: 39.3434, lon: 117.3616, alt: 50,  longName: "pian-10 Tianjin",      shortName: "P10", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 1, positionPrecision: 13, channelId: "LongFast" },
+  { nodeId: "a000000b", lat: 31.2989, lon: 120.5853, alt: 50,  longName: "pian-11 Suzhou",       shortName: "P11", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 8, positionPrecision: 13, channelId: "LongFast" },
+  // 12-17：只改 positionPrecision，覆盖 10-16
+  { nodeId: "a000000c", lat: 29.5630, lon: 106.5516, alt: 50,  longName: "pian-12 Chongqing",    shortName: "P12", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 10, channelId: "LongFast" },
+  { nodeId: "a000000d", lat: 28.2282, lon: 112.9388, alt: 50,  longName: "pian-13 Changsha",     shortName: "P13", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 11, channelId: "LongFast" },
+  { nodeId: "a000000e", lat: 36.0671, lon: 120.3826, alt: 50,  longName: "pian-14 Qingdao",      shortName: "P14", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 12, channelId: "LongFast" },
+  { nodeId: "a000000f", lat: 34.7466, lon: 113.6254, alt: 50,  longName: "pian-15 Zhengzhou",    shortName: "P15", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 14, channelId: "LongFast" },
+  { nodeId: "a0000010", lat: 29.8683, lon: 121.5440, alt: 50,  longName: "pian-16 Ningbo",       shortName: "P16", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 15, channelId: "LongFast" },
+  { nodeId: "a0000011", lat: 23.0207, lon: 113.7518, alt: 50,  longName: "pian-17 Dongguan",     shortName: "P17", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 16, channelId: "LongFast" },
+  // 18-20：只改 channelId
+  { nodeId: "a0000012", lat: 41.8057, lon: 123.4315, alt: 50,  longName: "pian-18 Shenyang",     shortName: "P18", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "LongModerate" },
+  { nodeId: "a0000013", lat: 38.9140, lon: 121.6147, alt: 50,  longName: "pian-19 Dalian",       shortName: "P19", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "MediumFast" },
+  { nodeId: "a0000014", lat: 24.4798, lon: 118.0894, alt: 50,  longName: "pian-20 Xiamen",       shortName: "P20", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "ShortFast" },
+  // 21-22：只改 alt
+  { nodeId: "a0000015", lat: 26.0745, lon: 119.2965, alt: 500, longName: "pian-21 Fuzhou",       shortName: "P21", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "LongFast" },
+  { nodeId: "a0000016", lat: 36.6512, lon: 117.1201, alt: 10,  longName: "pian-22 Jinan",        shortName: "P22", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "LongFast" },
+  // 23-30：组合变量
+  { nodeId: "a0000017", lat: 25.0389, lon: 102.7183, alt: 200, longName: "pian-23 Kunming",      shortName: "P23", role: 6,  hwModel: 10, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "LongFast" },
+  { nodeId: "a0000018", lat: 45.8038, lon: 126.5349, alt: 210, longName: "pian-24 Harbin",       shortName: "P24", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 4, positionPrecision: 13, channelId: "LongFast" },
+  { nodeId: "a0000019", lat: 43.8171, lon: 125.3235, alt: 220, longName: "pian-25 Changchun",    shortName: "P25", role: 3,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "LongFast" },
+  { nodeId: "a000001a", lat: 38.0428, lon: 114.5149, alt: 230, longName: "pian-26 Shijiazhuang", shortName: "P26", role: 0,  hwModel: 35, firmwareVersion: "2.5.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "LongFast" },
+  { nodeId: "a000001b", lat: 37.8706, lon: 112.5489, alt: 240, longName: "pian-27 Taiyuan",      shortName: "P27", role: 11, hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 2, positionPrecision: 13, channelId: "LongFast" },
+  { nodeId: "a000001c", lat: 28.6820, lon: 115.8579, alt: 260, longName: "pian-28 Nanchang",     shortName: "P28", role: 0,  hwModel: 37, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 12, channelId: "LongFast" },
+  { nodeId: "a000001d", lat: 26.6470, lon: 106.6302, alt: 270, longName: "pian-29 Guiyang",      shortName: "P29", role: 0,  hwModel: 37, firmwareVersion: "pian-fw-29", region: 3, regionTopic: "EU_868", modemPreset: 0, positionPrecision: 13, channelId: "MediumSlow" },
+  { nodeId: "a000001e", lat: 22.8170, lon: 108.3665, alt: 280, longName: "pian-30 Nanning",      shortName: "P30", role: 8,  hwModel: 44, firmwareVersion: "2.8.0",      region: 3, regionTopic: "EU_868", modemPreset: 6, positionPrecision: 15, channelId: "ShortSlow" },
 ];
 
 // =====================================================================
