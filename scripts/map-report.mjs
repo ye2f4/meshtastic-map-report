@@ -1,5 +1,5 @@
 import { create, toBinary, fromBinary } from "@bufbuild/protobuf";
-import { Mqtt, Mesh } from "@meshtastic/protobufs";
+import { Mqtt, Mesh, Telemetry } from "@meshtastic/protobufs";
 import mqtt from "mqtt";
 import crypto from "crypto";
 
@@ -135,6 +135,9 @@ function validateNode(node) {
 // =====================================================================
 const PORTNUM = {
     POSITION_APP: 3,
+    TELEMETRY_APP: 67,      // 设备/环境/电源指标
+    TRACEROUTE_APP: 70,     // traceroute 回复
+    NEIGHBOR_INFO_APP: 71,  // 邻居信息
     MAP_REPORT_APP: 73,
 };
 const OK_TO_MQTT_BITFIELD = 1;
@@ -166,7 +169,7 @@ function decryptData(key, packetId, from, encrypted) {
 }
 
 /** 把任意 Data 载荷封成 ServiceEnvelope（默认密钥加密，等价固件 encryption_enabled=true） */
-function buildSealedEnvelope(node, portnum, payloadBytes) {
+function buildSealedEnvelope(node, portnum, payloadBytes, to = 0xFFFFFFFF) {
     validateNode(node);
 
     const nodeHex = String(node.nodeId).replace(/^!/, "");
@@ -185,7 +188,7 @@ function buildSealedEnvelope(node, portnum, payloadBytes) {
 
     const meshPacket = create(Mesh.MeshPacketSchema, {
         from: nodeIdInt,
-        to: 0xFFFFFFFF,
+        to,
         id: packetId,
         channel: 0,
         hopLimit: 3,
@@ -289,6 +292,151 @@ function buildPositionEnvelope(node) {
 
 
 // =====================================================================
+// 遥测 / 邻居 / 路由：把面板上的 ??? 填掉
+//
+// 采集端对这些 portnum 没有 collect 开关，但 67/71 都是 prisma.node.updateMany，
+// 节点行必须已经存在 —— 所以顺序必须是 MAP_REPORT → 其它。
+// 70 是直接 prisma.traceRoute.create，且前端查 `want_response=false AND to=节点`，
+// 所以 traceroute 要发一条 to=本节点、from=邻居、wantResponse=false 的回复包。
+// =====================================================================
+
+/** 以节点 ID 为种子的确定性伪随机：同一节点每轮上报的数值保持一致 */
+function rngFor(seedStr) {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < seedStr.length; i++) {
+        h ^= seedStr.charCodeAt(i);
+        h = Math.imul(h, 16777619) >>> 0;
+    }
+    return () => {
+        h ^= h << 13; h >>>= 0;
+        h ^= h >>> 17;
+        h ^= h << 5; h >>>= 0;
+        return h / 4294967296;
+    };
+}
+
+const roundTo = (v, digits) => {
+    const m = 10 ** digits;
+    return Math.round(v * m) / m;
+};
+
+const nodeNumOf = (node) => parseInt(String(node.nodeId).replace(/^!/, ""), 16);
+const nodeHexOf = (node) => String(node.nodeId).replace(/^!/, "");
+const channelTopicOf = (node, nodeHex) => `msh/${node.regionTopic}/2/e/${node.channelId}/!${nodeHex}`;
+
+/** 一条 Telemetry 只能带一个 variant，所以设备/环境/电源要分三条包 */
+function buildTelemetryEnvelopes(node) {
+    const nodeHex = nodeHexOf(node);
+    const rng = rngFor(nodeHex);
+    const now = Math.floor(Date.now() / 1000);
+
+    // 开机时刻固定：uptime 每轮单调增长，而不是每次都随机跳
+    const bootAt = Date.parse("2026-11-15T00:00:00Z") + Math.round(rng() * 20 * 86400000);
+    const uptimeSeconds = Math.max(3600, Math.floor((Date.now() - bootAt) / 1000));
+
+    // 缓慢起伏（周期约 6.3 小时，±1.5），让曲线不是一条死平的直线
+    const wobble = Math.sin(now / 3600) * 1.5;
+
+    const device = create(Telemetry.TelemetrySchema, {
+        variant: {
+            case: "deviceMetrics",
+            value: create(Telemetry.DeviceMetricsSchema, {
+                // 采集端把 0 当 null，所有数值必须非 0
+                batteryLevel: Math.min(100, Math.max(1, Math.round(60 + rng() * 35 + wobble))),
+                voltage: roundTo(3.55 + rng() * 0.55 + wobble * 0.01, 2),   // V
+                channelUtilization: roundTo(2 + rng() * 18 + wobble, 2),    // %
+                airUtilTx: roundTo(0.5 + rng() * 2.5, 2),                   // %
+                uptimeSeconds,
+            }),
+        },
+    });
+
+    const environment = create(Telemetry.TelemetrySchema, {
+        variant: {
+            case: "environmentMetrics",
+            value: create(Telemetry.EnvironmentMetricsSchema, {
+                temperature: roundTo(-5 + rng() * 35 + wobble * 0.6, 2),   // ℃
+                relativeHumidity: roundTo(25 + rng() * 55 + wobble * 1.5, 2),  // %
+                barometricPressure: roundTo(985 + rng() * 40 + wobble, 2),  // hPa
+            }),
+        },
+    });
+
+    const power = create(Telemetry.TelemetrySchema, {
+        variant: {
+            case: "powerMetrics",
+            value: create(Telemetry.PowerMetricsSchema, {
+                ch1Voltage: roundTo(4.6 + rng() * 0.8, 2), ch1Current: roundTo(0.1 + rng() * 1.2, 2),
+                ch2Voltage: roundTo(4.6 + rng() * 0.8, 2), ch2Current: roundTo(0.1 + rng() * 1.2, 2),
+                ch3Voltage: roundTo(4.6 + rng() * 0.8, 2), ch3Current: roundTo(0.1 + rng() * 1.2, 2),
+            }),
+        },
+    });
+
+    return [device, environment, power].map((telemetry) => {
+        const { envelopeBytes } = buildSealedEnvelope(
+            node, PORTNUM.TELEMETRY_APP, toBinary(Telemetry.TelemetrySchema, telemetry)
+        );
+        return { nodeHex, topic: channelTopicOf(node, nodeHex), envelopeBytes, node };
+    });
+}
+
+/** NeighborInfo：填 neighbours / neighbours_updated_at（邻居图层也靠它） */
+function buildNeighborInfoEnvelope(node, neighbours) {
+    const nodeHex = nodeHexOf(node);
+    const nodeId = nodeNumOf(node);
+    const now = Math.floor(Date.now() / 1000);
+
+    const neighborInfo = create(Mesh.NeighborInfoSchema, {
+        nodeId,
+        lastSentById: nodeId,
+        nodeBroadcastIntervalSecs: 1800,
+        neighbors: neighbours.map((n) => {
+            const nHex = nodeHexOf(n);
+            const rng = rngFor(nodeHex + ":" + nHex);
+            return create(Mesh.NeighborSchema, {
+                nodeId: nodeNumOf(n),
+                snr: roundTo(2 + rng() * 8, 2),                  // 2..10 dB
+                lastRxTime: now,
+                nodeBroadcastIntervalSecs: 1800,
+            });
+        }),
+    });
+
+    const { envelopeBytes } = buildSealedEnvelope(
+        node, PORTNUM.NEIGHBOR_INFO_APP, toBinary(Mesh.NeighborInfoSchema, neighborInfo)
+    );
+
+    return { nodeHex, topic: channelTopicOf(node, nodeHex), envelopeBytes, node };
+}
+
+/** TRACEROUTE_APP 回复：to = 目标节点，from = 回复节点，wantResponse = false */
+function buildTracerouteEnvelope(target, via, from) {
+    const rng = rngFor(nodeHexOf(from) + "->" + nodeHexOf(target));
+    const snr = () => Math.round(8 + rng() * 40);   // int8，单位 0.25dB：8≈2dB, 48≈12dB
+
+    const routeDiscovery = create(Mesh.RouteDiscoverySchema, {
+        route: [nodeNumOf(via)],
+        snrTowards: [snr(), snr()],
+        routeBack: [nodeNumOf(via)],
+        snrBack: [snr(), snr()],
+    });
+
+    const fromHex = nodeHexOf(from);
+    const { envelopeBytes } = buildSealedEnvelope(
+        from, PORTNUM.TRACEROUTE_APP, toBinary(Mesh.RouteDiscoverySchema, routeDiscovery), nodeNumOf(target)
+    );
+
+    return { nodeHex: fromHex, topic: channelTopicOf(from, fromHex), envelopeBytes, node: from };
+}
+
+function neighboursOf(index) {
+    const n = NODES.length;
+    return [NODES[(index - 1 + n) % n], NODES[(index + 1) % n]];
+}
+
+
+// =====================================================================
 // 连接 Liam Cottle 地图的专用 MQTT 服务器
 // =====================================================================
 const client = mqtt.connect("mqtt://mqtt.meshtastic.liamcottle.net:1883", {
@@ -308,12 +456,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function publishAll(build, label) {
     let ok = 0, fail = 0;
-    for (const node of NODES) {
+    for (let i = 0; i < NODES.length; i++) {
+        const node = NODES[i];
         try {
-            const { nodeHex, topic, envelopeBytes } = build(node);
-            await publishOne(topic, Buffer.from(envelopeBytes));
-            console.log(`  [OK/${label}] !${nodeHex} -> ${topic}`);
-            ok++;
+            const built = build(node, i);
+            const packets = Array.isArray(built) ? built : [built];
+            for (const packet of packets) {
+                await publishOne(packet.topic, Buffer.from(packet.envelopeBytes));
+            }
+            console.log(`  [OK/${label}] !${packets[0].nodeHex} x${packets.length}`);
+            ok += packets.length;
         } catch (e) {
             console.error(`  [FAIL/${label}] !${node.nodeId}: ${e.message}`);
             fail++;
@@ -325,18 +477,31 @@ async function publishAll(build, label) {
 client.on("connect", async () => {
     console.log(`Connected. Publishing ${NODES.length} node(s) to Liam Cottle map...`);
 
-    // 一、MAP_REPORT：负责 upsert 出节点行（采集端 POSITION 分支只 updateMany，不会建行）
-    const mr = await publishAll(buildMapReportEnvelope, "map-report");
+    // 一、MAP_REPORT：负责 upsert 出节点行（采集端所有 node.updateMany 分支都依赖它）
+    const phases = [];
+    phases.push(await publishAll(buildMapReportEnvelope, "map-report"));
 
-    // 采集端 handler 是 async 且不阻塞下一条报文，等节点行落库后再发位置
+    // 采集端 handler 是 async 且不阻塞下一条报文，等节点行落库再发其余报文
     await sleep(3000);
 
-    // 二、POSITION：地图判定"有有效位置"的主路径
-    const pos = await publishAll(buildPositionEnvelope, "position");
+    // 二、POSITION：地图判定"有有效位置" + 位置历史
+    phases.push(await publishAll(buildPositionEnvelope, "position"));
 
-    const ok = mr.ok + pos.ok;
-    const fail = mr.fail + pos.fail;
-    console.log(`Done. Success: ${ok}, Failed: ${fail}`);
+    // 三、TELEMETRY ×3：设备指标（电量/电压/占用/开机时长）、环境指标、电源指标
+    phases.push(await publishAll(buildTelemetryEnvelopes, "telemetry"));
+
+    // 四、NEIGHBOR_INFO：邻居列表 + neighbours_updated_at
+    phases.push(await publishAll((node, i) => buildNeighborInfoEnvelope(node, neighboursOf(i)), "neighbour"));
+
+    // 五、TRACEROUTE：给本节点造一条 reply 形式的 traceroute（to=本节点）
+    phases.push(await publishAll((node, i) => {
+        const n = NODES.length;
+        return buildTracerouteEnvelope(node, NODES[(i + 2) % n], NODES[(i + 1) % n]);
+    }, "traceroute"));
+
+    const ok = phases.reduce((sum, r) => sum + r.ok, 0);
+    const fail = phases.reduce((sum, r) => sum + r.fail, 0);
+    console.log(`Done. Packets sent: ${ok}, Build failures: ${fail}`);
 
     // 等 DISCONNECT 真正发完再退出，避免 QoS0 尾巴被 process.exit 截掉
     const code = fail === 0 ? 0 : 1;
