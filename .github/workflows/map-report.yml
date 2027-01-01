@@ -19,7 +19,4 @@ jobs:
         run: npm ci
 
       - name: Publish MapReports
-        env:
-          MESHTASTIC_NODES: ${{ secrets.MESHTASTIC_NODES }}
-          MESHTASTIC_DEFAULTS: ${{ secrets.MESHTASTIC_DEFAULTS }}
         run: node scripts/map-report.mjs
